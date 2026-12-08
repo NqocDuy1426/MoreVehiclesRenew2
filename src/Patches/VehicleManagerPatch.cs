@@ -303,6 +303,12 @@ namespace MoreVehiclesRenew2.Patches
                     {
                         Log.Info($"[SaveLoadSanitizer] Successfully dissolved {ghostCount} invisible ghost vehicles and {orphanedCount} orphaned trailers upon save loading.");
                     }
+
+                    // 3. Purge Airports DLC unspawned ghost passenger planes & stagnant unspawned cargo station backlogs
+                    MoreVehiclesRenew2.Breakthroughs.GhostVehicleAnnihilator.CleanupStaleUnspawnedOnLoad(vm);
+
+                    MoreVehiclesRenew2.Diagnostics.VehicleCensusProfiler.ResetSession();
+                    MoreVehiclesRenew2.Diagnostics.VehicleCensusProfiler.LogCensus("PostDeserialize");
                 }
                 catch (Exception ex)
                 {
@@ -387,8 +393,13 @@ namespace MoreVehiclesRenew2.Patches
             {
                 if (subStep != 0)
                 {
-                    int frame = (int)(Singleton<SimulationManager>.instance.m_currentFrameIndex & 0xF);
+                    uint frameIdx = Singleton<SimulationManager>.instance.m_currentFrameIndex;
+                    int frame = (int)(frameIdx & 0xF);
                     MoreVehiclesRenew2.Breakthroughs.GhostVehicleAnnihilator.InspectAndCleanFrameSlice(frame * 4096, (frame + 1) * 4096);
+                    if ((frameIdx & 0xFF) == 0)
+                    {
+                        MoreVehiclesRenew2.Diagnostics.VehicleCensusProfiler.CheckThresholds(Singleton<VehicleManager>.instance);
+                    }
                 }
             }
         }

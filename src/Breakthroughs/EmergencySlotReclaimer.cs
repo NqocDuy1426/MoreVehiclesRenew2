@@ -44,10 +44,14 @@ namespace MoreVehiclesRenew2.Breakthroughs
             {
                 try
                 {
-                    // Check if vehicle array is at or near the 65,535 capacity limit
-                    if (__instance.m_vehicleCount >= Constants.ModdedMaxVehicleCount - 5)
+                    int count = __instance.m_vehicleCount;
+                    if (count >= Constants.EmergencyReclaimCriticalThreshold)
                     {
-                        ReclaimStagnantSlot(__instance);
+                        ReclaimStagnantSlot(__instance, critical: true);
+                    }
+                    else if (count >= Constants.EmergencyReclaimSoftThreshold)
+                    {
+                        ReclaimStagnantSlot(__instance, critical: false);
                     }
                 }
                 catch (Exception ex)
@@ -57,14 +61,49 @@ namespace MoreVehiclesRenew2.Breakthroughs
             }
         }
 
-        private static void ReclaimStagnantSlot(VehicleManager vm)
+        private static bool IsProtectedRealTransit(VehicleInfo info, Vehicle.Flags flags)
+        {
+            if (GhostVehicleAnnihilator.IsRealEmergencyVehicle(info, flags))
+            {
+                return true;
+            }
+            if ((flags & Vehicle.Flags.DummyTraffic) != 0)
+            {
+                // Pass-through dummy traffic (even on rails/ships) is never essential city transit
+                return false;
+            }
+            if (info == null || info.m_vehicleAI == null)
+            {
+                return false;
+            }
+            // Do not protect permanently unspawned Airports DLC SetAirline ghost planes (no path, no WaitingSpace)
+            if (info.m_vehicleAI is PassengerPlaneAI &&
+                (flags & (Vehicle.Flags.Spawned | Vehicle.Flags.WaitingPath | Vehicle.Flags.WaitingSpace)) == 0)
+            {
+                return false;
+            }
+            return info.m_vehicleAI is TrainAI ||
+                   info.m_vehicleAI is AircraftAI ||
+                   info.m_vehicleAI is ShipAI ||
+                   info.m_vehicleAI is TramBaseAI ||
+                   info.m_vehicleAI is BusAI ||
+                   info.m_vehicleAI is TrolleybusAI ||
+                   info.m_vehicleAI is FerryAI ||
+                   info.m_vehicleAI is BlimpAI ||
+                   info.m_vehicleAI is CableCarBaseAI ||
+                   info.m_vehicleAI is PassengerHelicopterAI ||
+                   info.m_vehicleAI is TaxiAI;
+        }
+
+        private static void ReclaimStagnantSlot(VehicleManager vm, bool critical = false)
         {
             Vehicle[] buffer = vm.m_vehicles.m_buffer;
             int total = buffer.Length;
+            int maxScan = critical ? 4096 : 1024;
             int scanned = 0;
+            ushort fallbackCandidate = 0;
 
-            // Scan a rolling batch of up to 512 vehicles to find a stagnant agent
-            while (scanned < 512)
+            while (scanned < maxScan)
             {
                 if (++searchCursor >= total)
                 {
@@ -73,34 +112,70 @@ namespace MoreVehiclesRenew2.Breakthroughs
                 scanned++;
 
                 ushort id = (ushort)searchCursor;
-                if ((buffer[id].m_flags & Vehicle.Flags.Created) == 0)
+                Vehicle.Flags flags = buffer[id].m_flags;
+                if ((flags & (Vehicle.Flags.Created | Vehicle.Flags.Deleted)) != Vehicle.Flags.Created)
                 {
                     continue;
                 }
 
-                // Never kill trailers directly (let leader manage) or emergency vehicles
-                if (buffer[id].m_leadingVehicle != 0)
+                // Resolve leading locomotive/tractor cleanly before evaluating
+                ushort leader = buffer[id].m_leadingVehicle != 0 ? buffer[id].GetFirstVehicle(id) : id;
+                if (leader == 0 || leader >= total)
                 {
-                    continue;
+                    leader = id;
                 }
-                if ((buffer[id].m_flags & (Vehicle.Flags.Emergency1 | Vehicle.Flags.Emergency2)) != 0)
-                {
-                    continue;
-                }
-
-                // Protect trains, aircraft, ships, and transit from emergency reclaim
-                VehicleInfo info = buffer[id].Info;
-                if (info != null && (info.m_vehicleAI is TrainAI || info.m_vehicleAI is AircraftAI || info.m_vehicleAI is ShipAI || info.m_vehicleAI is TramBaseAI))
+                Vehicle.Flags leaderFlags = buffer[leader].m_flags;
+                if ((leaderFlags & (Vehicle.Flags.Created | Vehicle.Flags.Deleted)) != Vehicle.Flags.Created)
                 {
                     continue;
                 }
 
-                // If vehicle has high block counter (blocked for a long time) or zero speed without path
-                if (buffer[id].m_blockCounter >= 230 || (buffer[id].GetLastFrameVelocity().sqrMagnitude < 0.0001f && buffer[id].m_path == 0 && (buffer[id].m_flags & Vehicle.Flags.WaitingPath) == 0))
+                // Priority 1: Broken/invisible vehicles or orphaned trailers
+                VehicleInfo info = buffer[leader].Info;
+                if (info == null || info.m_prefabDataIndex < 0 || info.m_vehicleAI == null)
                 {
-                    vm.ReleaseVehicle(id);
+                    vm.ReleaseVehicle(leader);
                     return;
                 }
+
+                // Priority 2: Pass-through Dummy Traffic (reclaim immediately when >= 64,000)
+                if ((leaderFlags & Vehicle.Flags.DummyTraffic) != 0)
+                {
+                    vm.ReleaseVehicle(leader);
+                    return;
+                }
+
+                if (IsProtectedRealTransit(info, leaderFlags))
+                {
+                    continue;
+                }
+
+                bool isStagnantGhostPlane = info.m_vehicleAI is PassengerPlaneAI &&
+                                            buffer[leader].m_cargoParent == 0 &&
+                                            buffer[leader].m_path == 0 &&
+                                            (leaderFlags & (Vehicle.Flags.Spawned | Vehicle.Flags.WaitingPath | Vehicle.Flags.WaitingSpace)) == 0;
+
+                bool isStalledNoPath = buffer[leader].GetLastFrameVelocity().sqrMagnitude < 0.0001f &&
+                                       buffer[leader].m_path == 0 &&
+                                       (leaderFlags & Vehicle.Flags.WaitingPath) == 0;
+                int blockThreshold = critical ? 120 : 200;
+
+                if (buffer[leader].m_blockCounter >= blockThreshold || isStalledNoPath || isStagnantGhostPlane)
+                {
+                    vm.ReleaseVehicle(leader);
+                    return;
+                }
+
+                // Track a stagnant private car as critical-tier fallback if full 65,535 buffer has no dummy/deadlock
+                if (critical && fallbackCandidate == 0 && info.m_vehicleAI is PassengerCarAI && buffer[leader].m_blockCounter >= 40)
+                {
+                    fallbackCandidate = leader;
+                }
+            }
+
+            if (critical && fallbackCandidate != 0)
+            {
+                vm.ReleaseVehicle(fallbackCandidate);
             }
         }
 

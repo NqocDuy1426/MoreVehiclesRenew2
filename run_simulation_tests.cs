@@ -63,7 +63,7 @@ namespace MoreVehiclesRenew2.Tests
             var asm = AssemblyDefinition.ReadAssembly(dllPath);
 
             Assert(asm != null, "MoreVehiclesRenew2.dll successfully read via Cecil");
-            Assert(asm.Name.Version != null && asm.Name.Version.Major == 2 && asm.Name.Version.Minor == 0, $"Assembly has valid AssemblyVersion: {asm.Name.Version}");
+            Assert(asm.Name.Version != null && asm.Name.Version.Major == 2 && asm.Name.Version.Minor == 1, $"Assembly has valid AssemblyVersion: {asm.Name.Version}");
 
             string[] coreTypes = new string[]
             {
@@ -72,6 +72,8 @@ namespace MoreVehiclesRenew2.Tests
                 "MoreVehiclesRenew2.Utils.Compatibility",
                 "MoreVehiclesRenew2.Utils.VehicleManagerCustomizer",
                 "MoreVehiclesRenew2.Utils.CodeProcessor",
+                "MoreVehiclesRenew2.Compat.ThirdPartyVehicleCompat",
+                "MoreVehiclesRenew2.Diagnostics.VehicleCensusProfiler",
                 "MoreVehiclesRenew2.Breakthroughs.GhostVehicleAnnihilator",
                 "MoreVehiclesRenew2.Breakthroughs.EmergencySlotReclaimer",
                 "MoreVehiclesRenew2.Breakthroughs.SmartLogisticsMultiplier",
@@ -96,9 +98,15 @@ namespace MoreVehiclesRenew2.Tests
             var constType = asm.MainModule.GetType("MoreVehiclesRenew2.Utils.Constants");
             var vCount = constType.Fields.FirstOrDefault(f => f.Name == "ModdedMaxVehicleCount");
             var pCount = constType.Fields.FirstOrDefault(f => f.Name == "ModdedMaxParkedVehicleCount");
+            var dSoft = constType.Fields.FirstOrDefault(f => f.Name == "DummyTrafficSoftCap");
+            var dHard = constType.Fields.FirstOrDefault(f => f.Name == "DummyTrafficHardCap");
+            var rSoft = constType.Fields.FirstOrDefault(f => f.Name == "EmergencyReclaimSoftThreshold");
 
             Assert(vCount != null && (int)vCount.Constant == 65536, "ModdedMaxVehicleCount is exactly 65,536 (400% capacity)");
             Assert(pCount != null && (int)pCount.Constant == 65536, "ModdedMaxParkedVehicleCount is exactly 65,536 (200% capacity)");
+            Assert(dSoft != null && (int)dSoft.Constant == 45000, "DummyTrafficSoftCap is configured at 45,000");
+            Assert(dHard != null && (int)dHard.Constant == 54000, "DummyTrafficHardCap is configured at 54,000");
+            Assert(rSoft != null && (int)rSoft.Constant == 64000, "EmergencyReclaimSoftThreshold is configured at 64,000");
         }
 
         // =====================================================================
@@ -181,6 +189,18 @@ namespace MoreVehiclesRenew2.Tests
 
             Assert(hasTrainProtection, "Transit Protection: Trains, Aircraft, and Ships shielded from stuck vehicle despawns");
             Assert(!has120FrameKill, "Cargo Armor: Destructive 120-frame (2 second) premature vehicle despawn eliminated");
+            Assert(gvaType.Methods.Any(m => m.Name == "CleanupStaleUnspawnedOnLoad"), "GhostVehicleAnnihilator exposes CleanupStaleUnspawnedOnLoad for Airports & cargo backlog cleanup");
+            Assert(gvaType.Methods.Any(m => m.Name == "IsRealEmergencyVehicle"), "GhostVehicleAnnihilator uses IsRealEmergencyVehicle (Airports SetAirline bitmask safe)");
+
+            bool hasReleaseSegmentClass = gvaType.NestedTypes.Any(t => t.Name == "NetManager_ReleaseSegmentImplementation");
+            bool hasScanSegmentMethod = gvaType.Methods.Any(m => m.Name == "ScanAndReleaseVehiclesOnSegment");
+            bool hasReleaseSegmentProp = gvaType.Properties.Any(p => p.Name == "ReleaseSegmentPatch");
+            var modType = asm.MainModule.GetType("MoreVehiclesRenew2.MoreVehiclesRenew2Mod");
+            var enableMod = modType.Methods.FirstOrDefault(m => m.Name == "EnableMod");
+            bool usesReleaseSegmentPatch = enableMod != null && enableMod.Body.Instructions.Any(inst =>
+                inst.Operand != null && inst.Operand.ToString().Contains("ReleaseSegment"));
+            Assert(!hasReleaseSegmentClass && !hasScanSegmentMethod && !hasReleaseSegmentProp && !usesReleaseSegmentPatch,
+                "Road Upgrade Protection: NetManager_ReleaseSegmentImplementation completely removed from GhostVehicleAnnihilator & MoreVehiclesRenew2Mod");
         }
 
         // =====================================================================
@@ -195,18 +215,15 @@ namespace MoreVehiclesRenew2.Tests
             var esrType = asm.MainModule.GetType("MoreVehiclesRenew2.Breakthroughs.EmergencySlotReclaimer");
 
             var reclaimMethod = esrType.Methods.FirstOrDefault(m => m.Name == "ReclaimStagnantSlot");
+            var transitGuardMethod = esrType.Methods.FirstOrDefault(m => m.Name == "IsProtectedRealTransit");
             Assert(reclaimMethod != null, "EmergencySlotReclaimer contains ReclaimStagnantSlot");
+            Assert(transitGuardMethod != null, "EmergencySlotReclaimer contains IsProtectedRealTransit helper");
 
-            bool protectsTransit = false;
-            foreach (var inst in reclaimMethod.Body.Instructions)
-            {
-                if (inst.Operand != null && (inst.Operand.ToString().Contains("TrainAI") || inst.Operand.ToString().Contains("TramBaseAI")))
-                {
-                    protectsTransit = true;
-                    break;
-                }
-            }
-            Assert(protectsTransit, "Emergency Reclaimer: Protects rail and transit vehicles from emergency reclaim");
+            bool callsTransitGuard = reclaimMethod != null && reclaimMethod.Body.Instructions.Any(inst =>
+                inst.Operand != null && inst.Operand.ToString().Contains("IsProtectedRealTransit"));
+            bool protectsTransit = transitGuardMethod != null && transitGuardMethod.Body.Instructions.Any(inst =>
+                inst.Operand != null && (inst.Operand.ToString().Contains("TrainAI") || inst.Operand.ToString().Contains("TramBaseAI")));
+            Assert(callsTransitGuard && protectsTransit, "Emergency Reclaimer: Protects rail and transit vehicles from emergency reclaim");
         }
 
         // =====================================================================
@@ -226,6 +243,7 @@ namespace MoreVehiclesRenew2.Tests
             bool targetsCargo = false;
             bool targetsGarbage = false;
             bool targetsHearse = false;
+            bool targetsPost = false;
 
             foreach (var inst in boostMethod.Body.Instructions)
             {
@@ -235,20 +253,22 @@ namespace MoreVehiclesRenew2.Tests
                     if (op.Contains("CargoTruckAI")) targetsCargo = true;
                     if (op.Contains("GarbageTruckAI")) targetsGarbage = true;
                     if (op.Contains("HearseAI")) targetsHearse = true;
+                    if (op.Contains("PostVanAI")) targetsPost = true;
                 }
             }
 
             Assert(targetsCargo, "Logistics: Targets CargoTruckAI (freight delivery optimization)");
             Assert(targetsGarbage, "Logistics: Targets GarbageTruckAI (waste management optimization)");
             Assert(targetsHearse, "Logistics: Targets HearseAI (deathcare capacity optimization)");
+            Assert(targetsPost, "Logistics: Targets PostVanAI (postal fleet capacity optimization)");
         }
 
         // =====================================================================
-        // TEST GROUP 6: IL TRANSPILER AUDIT
+        // TEST GROUP 6: IL TRANSPILER AUDIT & THIRD-PARTY FLEX COMPATIBILITY
         // =====================================================================
         private static void TestGroup6_ILTranspilerAudit()
         {
-            Console.WriteLine("\n--- TEST GROUP 6: IL Transpiler & Simulation Step Sizing ---");
+            Console.WriteLine("\n--- TEST GROUP 6: IL Transpiler, Dummy Throttle & Third-Party Flex Compatibility ---");
 
             string dllPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "MoreVehiclesRenew2.dll");
             var asm = AssemblyDefinition.ReadAssembly(dllPath);
@@ -269,6 +289,16 @@ namespace MoreVehiclesRenew2.Tests
                 }
             }
             Assert(converts1024to4096, "Simulation Throughput: VehicleManager slice stepped from 1,024 to 4,096 per tick (16 frames x 4096 = 65,536)");
+
+            var ocClass = asm.MainModule.GetType("MoreVehiclesRenew2.Patches.OutsideConnectionAIPatch/OutsideConnectionAI_DummyTrafficProbability");
+            var ocPostfix = ocClass?.Methods.FirstOrDefault(m => m.Name == "Postfix");
+            Assert(ocPostfix != null, "OutsideConnectionAI DummyTrafficProbability contains dynamic Postfix throttle");
+
+            var tpcClass = asm.MainModule.GetType("MoreVehiclesRenew2.Compat.ThirdPartyVehicleCompat");
+            Assert(tpcClass?.Methods.Any(m => m.Name == "EnsureTMPEExtVehicleBuffer") == true, "ThirdPartyVehicleCompat contains EnsureTMPEExtVehicleBuffer");
+            Assert(tpcClass?.Methods.Any(m => m.Name == "EnsureIPTCachedVehicleBuffer") == true, "ThirdPartyVehicleCompat contains EnsureIPTCachedVehicleBuffer");
+            Assert(tpcClass?.Methods.Any(m => m.Name == "RebalancedIndustries_SetCargoCapacity_Postfix") == false, "Safety: Zero Vehicle AI Harmony patches in ThirdPartyVehicleCompat");
+            Assert(tpcClass?.Methods.Any(m => m.Name == "InvalidListGuardTranspiler") == false, "Safety: Zero third-party AI transpilers in ThirdPartyVehicleCompat");
         }
     }
 }

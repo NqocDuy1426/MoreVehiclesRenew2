@@ -21,7 +21,8 @@ namespace MoreVehiclesRenew2.Utils
         {
             1764208250uL, // Original More Vehicles (dymanoid)
             2933830206uL, // More Vehicles Renewed (t1a2l)
-            3684679695uL  // More Vehicles Renewed re-upload
+            3684679695uL, // More Vehicles Renewed re-upload
+            3811805425uL  // More Vehicles Renewed alternate upload
         };
 
         public static bool AreAnyIncompatibleModsActive()
@@ -37,22 +38,46 @@ namespace MoreVehiclesRenew2.Utils
             return IncompatibleModIds.Any(id => activeMods.Contains(id));
         }
 
+        private static bool IsConflictingVehiclePlugin(PluginManager.PluginInfo p, IUserMod selfMod)
+        {
+            if (p == null || p.userModInstance == selfMod)
+            {
+                return false;
+            }
+            ulong id = p.publishedFileID.AsUInt64;
+            if (LegacyMoreVehiclesIds.Contains(id))
+            {
+                return true;
+            }
+            if (!string.IsNullOrEmpty(p.name) &&
+                p.name.IndexOf("morevehicles", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                p.name.IndexOf("Renew 2", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                return true;
+            }
+            if (p.userModInstance is IUserMod userMod)
+            {
+                string typeName = userMod.GetType().FullName ?? "";
+                string modName = userMod.Name ?? "";
+                if (!typeName.StartsWith("MoreVehiclesRenew2.", StringComparison.Ordinal) &&
+                    (modName.IndexOf("More Vehicles", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     typeName.IndexOf("MoreVehicles", StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public static List<string> GetActiveConflictingVehicleMods(IUserMod selfMod)
         {
             List<string> conflicts = new List<string>();
             foreach (PluginManager.PluginInfo p in Singleton<PluginManager>.instance.GetPluginsInfo())
             {
-                if (p.isEnabled && p.userModInstance != selfMod)
+                if (p.isEnabled && IsConflictingVehiclePlugin(p, selfMod))
                 {
                     ulong id = p.publishedFileID.AsUInt64;
-                    if (LegacyMoreVehiclesIds.Contains(id))
-                    {
-                        conflicts.Add(p.name + " (Workshop ID: " + id + ")");
-                    }
-                    else if (p.name != null && p.name.ToLower().Contains("morevehicles") && !p.name.Contains("Renew 2"))
-                    {
-                        conflicts.Add(p.name);
-                    }
+                    conflicts.Add(id != 0 ? (p.name + " (Workshop ID: " + id + ")") : p.name);
                 }
             }
             return conflicts;
@@ -68,16 +93,11 @@ namespace MoreVehiclesRenew2.Utils
             {
                 foreach (PluginManager.PluginInfo p in Singleton<PluginManager>.instance.GetPluginsInfo())
                 {
-                    if (p.isEnabled && p.userModInstance != selfMod)
+                    if (p.isEnabled && IsConflictingVehiclePlugin(p, selfMod))
                     {
                         ulong id = p.publishedFileID.AsUInt64;
-                        bool isLegacy = LegacyMoreVehiclesIds.Contains(id) ||
-                            (!string.IsNullOrEmpty(p.name) && p.name.ToLower().Contains("morevehicles") && !p.name.Contains("Renew 2"));
-                        if (isLegacy)
-                        {
-                            p.isEnabled = false;
-                            Log.Info($"[Compatibility] Automatically deactivated legacy conflicting mod '{p.name}' (ID: {id}) to ensure seamless transition to More Vehicles Renew 2.");
-                        }
+                        p.isEnabled = false;
+                        Log.Info($"[Compatibility] Automatically deactivated legacy conflicting mod '{p.name}' (ID: {id}) to ensure seamless transition to More Vehicles Renew 2.");
                     }
                 }
             }

@@ -70,15 +70,15 @@ Source code is open source and available on GitHub:
 
 [hr][/hr]
 [i]Engineered with precision for megacity builders by NgocDuy.[/i]"
-	"changenote"		"v2.0.2: CRITICAL ECONOMIC STABILITY & CARGO PROTECTION UPDATE:
-1. Supply Chain & Raw Material Restorations:
-   - Deactivated premature TransferManager offer matching to prevent offer queue wiping, ensuring raw materials (oil, ore, goods) reliably pair with buyers and stores.
-   - Eliminated reflection garbage collection spikes (1000+ allocs/sec) for silky smooth framerates.
-2. Cargo & Transit Armor:
-   - Eliminated premature 2-second (120-frame) deadlock auto-kill that was despawning delivery trucks waiting at red lights and intersections.
-   - Added full transit immunity shielding: Trains, Aircraft, Ships, and Trams are completely protected from despawn sweeps.
-3. Universal Savegame Compatibility:
-   - All 4 save metadata keys verified for 100% bidirectional save loading across original More Vehicles, More Vehicles Renew, and Renew 2.
-4. Test Verification:
-   - 41 deep simulation test cases passed (100%)."
+	"changenote"		"v2.1.0: 64K HARD-LIMIT MAXIMIZER & THIRD-PARTY BUFFER COMPATIBILITY UPDATE:
+1. Third-Party 64K Buffer Compatibility (ThirdPartyVehicleCompat):
+   - Guarantees 65,536 runtime array capacities for TM:PE ExtVehicleManager.ExtVehicles and Improved Public Transport CachedVehicleData without hooking Vehicle AI.
+   - Auto-deactivates legacy More Vehicles variants (1764208250, 2933830206, 3684679695, 3811805425) seamlessly.
+2. Dynamic Dummy Traffic Throttle (OutsideConnectionAIPatch):
+   - Preserves active vehicle slots for real city traffic by tapering pass-through highway/rail/ship Dummy Traffic above 45,000 vehicles and halting it at 54,000.
+3. Proactive Emergency Slot Reclaimer & Census Profiler:
+   - Upgraded two-tier reclaimer (64,000 soft / 65,450 critical) prioritizing pass-through Dummy Traffic and long-stalled non-transit cars while protecting real rail/transit/emergency fleets.
+   - Guarded GhostVehicleAnnihilator against Airports DLC PassengerPlaneAI SetAirline Emergency1|Emergency2 livery bitmasks and safely reclaimed stalled unspawned plane/cargo queues.
+   - SmartLogisticsMultiplier extended to PostVanAI mail fleets (with idempotent prefab tracking).
+   - Added VehicleCensusProfiler logging active vehicle category breakdown (Truck, Drone, RailSeaAir, Nested) on load and checkpoints."
 }

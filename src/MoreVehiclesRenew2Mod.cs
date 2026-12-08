@@ -3,6 +3,8 @@ using ColossalFramework;
 using ColossalFramework.Plugins;
 using ICities;
 using CitiesHarmony.API;
+using MoreVehiclesRenew2.Compat;
+using MoreVehiclesRenew2.Diagnostics;
 using MoreVehiclesRenew2.Patches;
 using MoreVehiclesRenew2.Patching;
 using MoreVehiclesRenew2.Utils;
@@ -14,8 +16,8 @@ namespace MoreVehiclesRenew2
         private MethodPatcher patcher;
         private bool isPatched = false;
 
-        public string Name => Constants.ModName;
-        public string Description => "65K Active / 131K Total Vehicles + Turbo Spawn, Ghost Vehicle Eliminator & Smart Logistics (260K throughput). Renew 2 by NgocDuy.";
+        public string Name => $"{Constants.ModName} v{Constants.ModVersion}";
+        public string Description => "65K Active / 131K Total Vehicles + Third-Party 64K Buffer Sync (TM:PE, IPT), Dummy Traffic Throttle, Emergency Reclaimer & Smart Logistics. By NgocDuy.";
 
         public void OnEnabled()
         {
@@ -67,8 +69,6 @@ namespace MoreVehiclesRenew2
                 VehicleLinkedListPatch.EndRenderingImpl,
                 VehicleLinkedListPatch.PlayAudioImpl,
                 VehicleLinkedListPatch.ReleaseVehicleImplementation,
-                // Breakthrough 1: Ghost Vehicle Annihilator on Demolished Roads
-                MoreVehiclesRenew2.Breakthroughs.GhostVehicleAnnihilator.ReleaseSegmentPatch,
                 // Breakthrough 3: Emergency Vehicle Slot Reclaimer
                 MoreVehiclesRenew2.Breakthroughs.EmergencySlotReclaimer.CreateVehiclePatch
             };
@@ -82,6 +82,7 @@ namespace MoreVehiclesRenew2
                 Log.Info("More Vehicles Renew 2 successfully applied all " + applied.Count + "/" + array.Length + " patches.");
                 Singleton<PluginManager>.instance.eventPluginsChanged += ModsChanged;
                 VehicleManagerCustomizer.Customize();
+                ThirdPartyVehicleCompat.ApplyAll();
             }
             else
             {
@@ -102,6 +103,7 @@ namespace MoreVehiclesRenew2
             try
             {
                 Singleton<PluginManager>.instance.eventPluginsChanged -= ModsChanged;
+                ThirdPartyVehicleCompat.Revert();
                 if (patcher != null)
                 {
                     patcher.Revert();
@@ -154,6 +156,11 @@ namespace MoreVehiclesRenew2
 
             // Breakthrough 4: Apply Smart Logistics Multiplier (2x freight & service vehicle capacity)
             MoreVehiclesRenew2.Breakthroughs.SmartLogisticsMultiplier.ApplyLogisticsBoost();
+
+            // Flex third-party mod runtime buffers (TM:PE, IPT2, TransferManagerCE, RealTime, etc.)
+            ThirdPartyVehicleCompat.ApplyAll();
+            ThirdPartyVehicleCompat.EnsureRuntimeBuffers();
+            VehicleCensusProfiler.LogCensus("OnLevelLoaded");
         }
 
         private void ModsChanged()
@@ -166,6 +173,7 @@ namespace MoreVehiclesRenew2
             }
 
             Compatibility.AutoDeactivateLegacyMods(this);
+            ThirdPartyVehicleCompat.ApplyAll();
         }
     }
 }
